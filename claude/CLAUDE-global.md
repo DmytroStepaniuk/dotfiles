@@ -22,6 +22,32 @@ Shared, account-agnostic preferences. Imported via `@` from each account's
 - **Secrets**: macOS Keychain via `security find-generic-password`,
   never plaintext in dotfiles
 
+## Git submodules and worktrees
+
+Worktrees do not inherit initialized submodules: a fresh worktree has empty
+submodule directories. A `SessionStart` hook
+(`~/dotfiles/claude/hooks/submodule-status.sh`) reports their state at session
+start; it never initializes anything.
+
+**Step 0 — before ANY investigation** in a repo that has `.gitmodules`
+(including read-only work: reading files, grep, `git log`, answering questions
+about the code), make sure the submodules the task needs are initialized.
+Empty submodule directories mean "not initialized", never "no code there". Do
+not conclude a file, symbol or branch is missing until this check has run.
+
+- Init only what the task needs, by explicit path:
+  `git submodule update --init <path>`. Never run `update --init` without a
+  path and never init everything "just in case". If it is unclear which
+  submodules are needed, ask.
+- A bare `update --init` on already-initialized submodules resets them to the
+  superproject's recorded SHA, detaching HEAD from their branch.
+- Init puts a submodule on the recorded SHA, not necessarily the branch the
+  task needs. After init, check the branch: follow the project's CLAUDE.md /
+  `.claude/rules` if they define submodule branch rules; if none exist, leave
+  the recorded SHA and tell the user. Never guess a branch.
+- Init in the current worktree; never reach into a sibling checkout to work
+  around empty submodules.
+
 ## Preferences
 
 - **Font**: JetBrainsMono Nerd Font Mono — use in any font-related config
