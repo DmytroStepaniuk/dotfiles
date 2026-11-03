@@ -27,7 +27,7 @@ secrets (live in macOS Keychain, read via `security find-generic-password`).
 |-----|------|-------|
 | `git/` | Git aliases: `lg` (pretty graph log), `heir` (branches/tags-only tree), `lb` (last 20 visited branches) | |
 | `vim/` | Vim config: options + vim-plug plugins (NERDTree, ctrlp, fugitive, auto-pairs, better-whitespace, gruvbox, devicons) | Plugins install with `:PlugInstall`; requires [vim-plug](https://github.com/junegunn/vim-plug) |
-| `zsh/` | Shell functions: `ltag` (checkout latest git tag) | |
+| `zsh/` | Shell functions: `ltag` (checkout latest git tag); `locale.sh` (forces `LANG=en_US.UTF-8`) | `locale.sh` fixes git printing Portuguese: iTerm2 derived `pt_BR` from macOS region `en_UA` |
 | `nvim/` | Neovim config based on AstroNvim (from AstroNvim/template) | Whole dir symlinked as `~/.config/nvim`; plugins bootstrap via lazy.nvim on first start. Also used by Neovide (GUI client, `brew install --cask neovide`) — see `nvim/README.md` |
 | `claude/` | `CLAUDE-global.md` — shared Claude Code user memory (language, font, env preferences) | Imported via `@~/dotfiles/claude/CLAUDE-global.md` line at the top of each account's `~/.claude-accounts/*/CLAUDE.md` |
 
@@ -47,6 +47,7 @@ vim +'PlugInstall --sync' +qall
 
 # zsh helpers
 printf '\nsource ~/dotfiles/zsh/ltag.sh\n' >> ~/.zshrc
+printf 'source ~/dotfiles/zsh/locale.sh\n' >> ~/.zshrc
 ```
 
 ## Conventions
