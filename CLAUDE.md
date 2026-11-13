@@ -14,7 +14,9 @@ this repo. The repo holds only the portable, machine-independent part.
 ~/.gitconfig   --[include]-->  ~/dotfiles/git/.gitconfig
 ~/.vimrc       --[source]--->  ~/dotfiles/vim/.vimrc.vim
 ~/.zshrc       --[source]--->  ~/dotfiles/zsh/ltag.sh
+~/.zshrc       --[source]--->  ~/dotfiles/zsh/locale.sh
 ~/.config/nvim --[symlink]-->  ~/dotfiles/nvim/
+CLAUDE.md      --[@import]-->  ~/dotfiles/claude/CLAUDE-global.md  (in each account's ~/.claude-accounts/*/CLAUDE.md)
 ```
 
 What does NOT belong here: project/work config (lives in `~/.zshrc_ext/`,
@@ -55,10 +57,8 @@ printf 'source ~/dotfiles/zsh/locale.sh\n' >> ~/.zshrc
 - Commit messages: short, lowercase, prefixed — `add: ...`, `upd: ...`
 - Comments and messages in code: English
 - Each dir has its own `README.md` with the one-liner install command
-- **Font: JetBrainsMono Nerd Font Mono** — Dmytro's preferred font (he likes it,
-  that's why it's set everywhere). Installed via
-  `brew install --cask font-jetbrains-mono-nerd-font`. When adding font settings
-  to any config (vim guifont, terminal configs, editors), use this font.
+- **Font: JetBrainsMono Nerd Font Mono** in any font setting (vim guifont,
+  terminal, editors) — details in `claude/CLAUDE-global.md` → Preferences.
 
 ## Maintaining this file
 
