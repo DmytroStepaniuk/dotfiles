@@ -15,16 +15,13 @@ Shared, account-agnostic preferences. Imported via `@` from each account's
 - **Shell config layout**: `~/.zshrc` minimal; per-project config modular in `~/.zshrc_ext/` (one file per project, incl. `claude.sh` with Claude account aliases). Generic dotfiles (git aliases, vim, nvim, zsh helpers) live in `~/dotfiles` (github.com/DmytroStepaniuk/dotfiles) — see `~/dotfiles/CLAUDE.md`
 - **Secrets**: macOS Keychain via `security find-generic-password`, never plaintext in dotfiles
 
-## Git submodules and worktrees
+## Git
 
-Worktrees do not inherit initialized submodules: fresh worktree has empty submodule directories. `SessionStart` hook (`~/dotfiles/claude/hooks/submodule-status.sh`) reports state at session start; never initializes anything.
+Workflow, submodules, worktrees: `~/dotfiles/claude/git.md`.
 
-**Step 0 — before ANY investigation** in repo with `.gitmodules` (incl. read-only work: reading files, grep, `git log`, answering code questions), ensure submodules task needs are initialized. Empty submodule directories mean "not initialized", never "no code there". Do not conclude file, symbol or branch missing until this check ran.
+Read that file before a git task (branch, rebase, merge, conflict, commit, push, submodule, worktree) and before any investigation in a repo that has `.gitmodules`. Do not read it otherwise.
 
-- Init only what task needs, by explicit path: `git submodule update --init <path>`. Never run `update --init` without path, never init everything "just in case". If unclear which submodules needed, ask.
-- Bare `update --init` on already-initialized submodules resets them to superproject's recorded SHA, detaching HEAD from branch.
-- Init puts submodule on recorded SHA, not necessarily branch task needs. After init, check branch: follow project's CLAUDE.md / `.claude/rules` if they define submodule branch rules; if none, leave recorded SHA and tell user. Never guess branch.
-- Init in current worktree; never reach into sibling checkout to work around empty submodules.
+Empty submodule directories mean "not initialized", never "no code there". Do not conclude a file, symbol, or branch is missing until that file was read and its check ran.
 
 ## Preferences
 
