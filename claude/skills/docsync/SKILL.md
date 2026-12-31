@@ -144,10 +144,19 @@ Slim an existing root doc into an index. This rewrites the user's top-level file
 ## Notes
 
 - Large modules: work directory by directory; one doc per directory.
-- Guard coverage: Java, JavaScript, TypeScript, Go use a careful heuristic scanner (strings,
-  templates, regex literals; `.jsx`/`.tsx` text nodes can fool it). Python is exact (AST).
-  Ruby is exact when `ruby` is installed. Whitespace-only edits in code are tolerated by the
-  guard but are still forbidden by rule 1.
+- Guard coverage. Exact parse: Python (AST), Ruby (Ripper, needs `ruby`), TOML (`tomllib`),
+  YAML (PyYAML when installed). Careful but heuristic scanner: Java, Kotlin, Scala, C, C++, C#,
+  JavaScript, TypeScript, Go, SQL, shell, HCL/Terraform, and YAML without PyYAML (`.jsx`/`.tsx`
+  text nodes can fool it). Dockerfile and Makefile: only whole-line `#` comments count; an
+  inline `# ...` is code. Reported UNVERIFIED (fails unless `--allow-unverified`): heredocs,
+  C++ raw strings, C# verbatim strings, multi-line YAML quoted scalars, and every other file
+  type (JSON, Rust, PHP, Swift, ...). Directive comments (shebang, `//go:...`, `# type:`,
+  `# noqa`, `# frozen_string_literal`, `// @ts-...`, `eslint-disable`, `# shellcheck`,
+  `# syntax=`) are semantic: changing one fails the guard. Whitespace-only edits in code are
+  tolerated by the scanner types but are still forbidden by rule 1.
+- Already committed changes (a PR, or a docs commit): `python3 -I .../docsync-guard.py
+  check-range <repo> <base> [<head>]` compares the merge-base with the head. The working-tree
+  `check` sees nothing once everything is committed.
 - The guard proves "no code change" and "root edits are index-only", not that docs are true.
   Re-read each comment and doc against the code it describes.
 - Self-test: `python3 -I ~/dotfiles/claude/skills/docsync/scripts/docsync-guard.py selftest`.
