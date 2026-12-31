@@ -46,7 +46,12 @@ Optional: a small ASCII data-flow diagram when it helps module-level orientation
 Rules for the doc:
 - Relative paths only, never absolute or machine-local ones.
 - No change log, no ticket numbers, no bug-fix narrative: it records the current state.
-- Project-specific domain vocabulary comes from the project's own root `CLAUDE.md` (read
-  it for context; never edit it).
+- Project-specific domain vocabulary comes from the project's own root `CLAUDE.md` (read it for
+  context; docsync edits only its `## Topics` index, never its other text).
+- Link this doc from the nearest ancestor doc: the parent module doc's `Key Files` or
+  `Related Modules`, or the root `## Topics` index for a top-level area. An unlinked doc is
+  invisible to agents.
+- Topics tied to no single piece of code (technology choices, branching strategy, release
+  process, glossary) do not belong here: put them in the knowledge base and link them.
 - Do not add sections to hold function walkthroughs. If the doc grows past about 200 lines,
   relocate function-level detail into comments or split the module.

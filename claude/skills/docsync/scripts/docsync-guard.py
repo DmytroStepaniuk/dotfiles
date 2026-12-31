@@ -18,7 +18,9 @@ What counts as "comment only":
   baseline with comments removed, line by line, after collapsing whitespace. So adding,
   editing or removing comments passes; reformatting or touching code fails.
   Docs: a CLAUDE.md or AGENTS.md file below the repo root may change freely. The repo-root
-  one is project setup and fails unless --allow-root-doc.
+  one is an index of topics: only its "## Topics" section may change (list items, each
+  with a markdown link whose relative target exists). Everything else in the root doc must
+  stay byte-for-byte equal (ignoring blank lines) unless --allow-root-doc is given.
   Anything else (other file types, new or deleted source files) fails.
 
 Supported for code: Java, JavaScript (js/jsx/mjs/cjs), TypeScript (ts/tsx/mts/cts), Go,
@@ -28,7 +30,7 @@ Java/JS/TS/Go use a careful but heuristic scanner (strings, templates, regex lit
 --allow-unverified.
 
 Warnings (do not fail): ticket-like references (e.g. ABC-123) on added lines, a
-"Change Log" heading in a doc, a doc over 220 lines.
+"Change Log" heading in a doc, a doc over 220 lines, a root doc over 60 lines.
 """
 import ast
 import difflib
@@ -49,6 +51,9 @@ DOC_NAMES = {"CLAUDE.md", "AGENTS.md"}
 DEFAULT_TICKET_RE = r"\b[A-Z][A-Z0-9]{1,9}-\d+\b"
 TICKET_IGNORE = re.compile(r"\b(UTF|SHA|ISO|HTTP|TLS|RFC|MD|AES|RSA|X|CVE)-\d+\b")
 DOC_MAX_LINES = 220
+ROOT_MAX_LINES = 60
+TOPICS_RE = re.compile(r"^##\s+Topics\b", re.I)
+LINK_RE = re.compile(r"\]\(([^)\s]+)\)")
 
 RUBY_LEX = r"""
 require 'ripper'; require 'json'
@@ -232,6 +237,50 @@ def stripped(text, lang):
     return strip_clike(text, lang)
 
 
+# ------------------------------------------------------------------ root index
+def _split_topics(text):
+    lines = text.split("\n")
+    start, end = None, len(lines)
+    for i, l in enumerate(lines):
+        if start is None:
+            if TOPICS_RE.match(l):
+                start = i
+        elif re.match(r"^#{1,2}\s", l):
+            end = i
+            break
+    if start is None:
+        return lines, []
+    return lines[:start] + lines[end:], lines[start + 1:end]
+
+
+def check_root_doc(old, new, doc_dir):
+    """Problems with a repo-root doc edit: only the Topics index may change."""
+    problems = []
+    keep = lambda ls: [l.rstrip() for l in ls if l.strip()]  # noqa: E731
+    o_out, _ = _split_topics(old or "")
+    n_out, n_in = _split_topics(new or "")
+    if keep(o_out) != keep(n_out):
+        prev = "; ".join(diff_preview(keep(o_out), keep(n_out), 3))
+        problems.append("text outside the '## Topics' index changed: " + prev[:200])
+    for l in n_in:
+        t = l.strip()
+        if not t:
+            continue
+        if not t.startswith(("-", "*")):
+            problems.append("index line is not a list item: " + t[:80])
+            continue
+        links = LINK_RE.findall(t)
+        if not links:
+            problems.append("index entry has no link: " + t[:80])
+        for target in links:
+            if re.match(r"^[a-z][a-z0-9+.-]*:", target, re.I) or target.startswith("#"):
+                continue
+            rel = target.split("#")[0]
+            if rel and not os.path.exists(os.path.join(doc_dir, rel)):
+                problems.append("index link target does not exist: " + target)
+    return problems
+
+
 # ------------------------------------------------------------------ git helpers
 def git(repo, *args, check=True):
     p = subprocess.run(["git", "-C", repo] + list(args), capture_output=True)
@@ -314,13 +363,16 @@ def cmd_check(repo, snap, allow_unverified, allow_root_doc, ticket_re):
         is_root = os.path.dirname(p) == ""
         if name in DOC_NAMES:
             if is_root and not allow_root_doc:
-                violations.append("%s: repo-root %s is project setup; docsync must not change it" % (p, name))
-                continue
+                for prob in check_root_doc(base, cur, repo):
+                    violations.append("%s: %s" % (p, prob))
+            if is_root and cur is not None and len(cur.splitlines()) > ROOT_MAX_LINES:
+                warnings.append("%s: root doc is %d lines, keep it an index (target <= %d)"
+                                % (p, len(cur.splitlines()), ROOT_MAX_LINES))
             n_old = len((base or "").splitlines()); n_new = len((cur or "").splitlines())
             doc_stats.append("%s: %d -> %d lines" % (p, n_old, n_new))
             if cur is not None and re.search(r"^#{1,6}\s*Change\s*Log\b", cur, re.I | re.M):
                 warnings.append("%s: still has a Change Log section" % p)
-            if cur is not None and n_new > DOC_MAX_LINES:
+            if cur is not None and not is_root and n_new > DOC_MAX_LINES:
                 warnings.append("%s: %d lines, over the %d-line target" % (p, n_new, DOC_MAX_LINES))
             added = set((cur or "").splitlines()) - set((base or "").splitlines())
             for ln in sorted(added):
@@ -398,6 +450,34 @@ CASES = [
 ]
 
 
+ROOT_BASE = "# Proj\n\nNever push to main.\n\n## Topics\n- **auth** - login flow ([docs/auth.md](docs/auth.md))\n"
+ROOT_CASES = [
+    ("add valid entry", ROOT_BASE,
+     ROOT_BASE + "- **billing** - invoices ([docs/billing.md](docs/billing.md))\n", True),
+    ("remove entry", ROOT_BASE, ROOT_BASE.split("- **auth**")[0], True),
+    ("prose outside index changed", ROOT_BASE, ROOT_BASE.replace("Never push", "Always push"), False),
+    ("entry without link", ROOT_BASE, ROOT_BASE + "- **x** - no link here\n", False),
+    ("broken link", ROOT_BASE, ROOT_BASE + "- **x** - gone ([docs/nope.md](docs/nope.md))\n", False),
+    ("external link ok", ROOT_BASE, ROOT_BASE + "- **wiki** - team KB ([kb](https://example.com/kb))\n", True),
+    ("section created", "# Proj\n\nNever push to main.\n", ROOT_BASE, True),
+]
+
+
+def cmd_selftest_root():
+    bad = 0
+    d = tempfile.mkdtemp()
+    os.makedirs(os.path.join(d, "docs"))
+    for n in ("auth.md", "billing.md"):
+        open(os.path.join(d, "docs", n), "w").write("x")
+    for name, old, new, ok in ROOT_CASES:
+        probs = check_root_doc(old, new, d)
+        good = (not probs) is ok
+        bad += 0 if good else 1
+        print("%s root  %-30s expect %-5s got %s" % ("ok  " if good else "FAIL", name,
+                                                    "pass" if ok else "fail", "pass" if not probs else "fail"))
+    return bad
+
+
 def cmd_selftest():
     bad = 0
     for k, (lang, old, new, ok) in enumerate(CASES, 1):
@@ -410,7 +490,8 @@ def cmd_selftest():
         bad += 0 if good else 1
         print("%s case %2d %-4s expect %-5s got %s" % ("ok  " if good else "FAIL", k, lang,
                                                          "pass" if ok else "fail", same))
-    print("selftest: %d case(s), %d failure(s)" % (len(CASES), bad))
+    bad += cmd_selftest_root()
+    print("selftest: %d case(s), %d failure(s)" % (len(CASES) + len(ROOT_CASES), bad))
     return 1 if bad else 0
 
 
