@@ -15,6 +15,11 @@ Usage:
       Run built-in fixtures for every supported type.
 
 Options (check, check-range): --allow-unverified  --allow-root-doc  --ticket-re REGEX
+  --doc-glob GLOB       extra paths that are documentation and may change freely, repeatable
+                        (a project that keeps knowledge in `knowledge/*.md`: --doc-glob
+                        'knowledge/**/*.md'); `**` spans directories
+  --index-heading REGEX heading of the root doc's index section (default: ^##\s+Topics\b),
+                        for a project whose root doc uses another heading
 Exit 0 = only comments / module docs changed. Exit 1 = code changed or a file could not be
 verified. Prints what and where.
 
@@ -492,12 +497,26 @@ def directive_changed(base, cur):
 
 
 # ------------------------------------------------------------------ root index
-def _split_topics(text):
+def glob_to_re(glob):
+    out, i = [], 0
+    while i < len(glob):
+        c = glob[i]
+        if glob.startswith("**/", i):
+            out.append("(?:.*/)?"); i += 3; continue
+        if glob.startswith("**", i):
+            out.append(".*"); i += 2; continue
+        out.append("[^/]*" if c == "*" else "[^/]" if c == "?" else re.escape(c))
+        i += 1
+    return re.compile("^" + "".join(out) + "$")
+
+
+def _split_topics(text, heading_re=None):
+    heading_re = heading_re or TOPICS_RE
     lines = text.split("\n")
     start, end = None, len(lines)
     for i, l in enumerate(lines):
         if start is None:
-            if TOPICS_RE.match(l):
+            if heading_re.match(l):
                 start = i
         elif re.match(r"^#{1,2}\s", l):
             end = i
@@ -513,12 +532,12 @@ def diff_preview(old, new, limit=6):
     return d[:limit]
 
 
-def check_root_doc(old, new, doc_dir):
+def check_root_doc(old, new, doc_dir, heading_re=None):
     """Problems with a repo-root doc edit: only the Topics index may change."""
     problems = []
     keep = lambda ls: [l.rstrip() for l in ls if l.strip()]  # noqa: E731
-    o_out, _ = _split_topics(old or "")
-    n_out, n_in = _split_topics(new or "")
+    o_out, _ = _split_topics(old or "", heading_re)
+    n_out, n_in = _split_topics(new or "", heading_re)
     if keep(o_out) != keep(n_out):
         prev = "; ".join(diff_preview(keep(o_out), keep(n_out), 3))
         problems.append("text outside the '## Topics' index changed: " + prev[:200])
@@ -577,9 +596,11 @@ def read_text(path):
 
 
 # ------------------------------------------------------------------ evaluation
-def evaluate(repo, items, allow_unverified, allow_root_doc, ticket_re, header):
+def evaluate(repo, items, allow_unverified, allow_root_doc, ticket_re, doc_globs, index_heading, header):
     """items: iterable of (path, baseline_text_or_None, current_text_or_None)."""
     tre = re.compile(ticket_re)
+    globs = [glob_to_re(g) for g in doc_globs]
+    heading_re = re.compile(index_heading, re.I) if index_heading else None
     violations, warnings, doc_stats, checked = [], [], [], 0
 
     def ticket_warn(p, base, cur):
@@ -591,10 +612,10 @@ def evaluate(repo, items, allow_unverified, allow_root_doc, ticket_re, header):
         if base == cur:
             continue
         name = os.path.basename(p)
-        is_root = os.path.dirname(p) == ""
-        if name in DOC_NAMES:
+        is_root = os.path.dirname(p) == "" and name in DOC_NAMES
+        if name in DOC_NAMES or any(g.match(p) for g in globs):
             if is_root and not allow_root_doc:
-                for prob in check_root_doc(base, cur, repo):
+                for prob in check_root_doc(base, cur, repo, heading_re):
                     violations.append("%s: %s" % (p, prob))
             if is_root and cur is not None and len(cur.splitlines()) > ROOT_MAX_LINES:
                 warnings.append("%s: root doc is %d lines, keep it an index (target <= %d)"
@@ -832,7 +853,37 @@ def cmd_selftest():
         good = (not probs) is ok
         bad += 0 if good else 1
         print("%s root  %-30s expect %-5s got %s" % ("ok  " if good else "FAIL", name, ok, not probs))
-    total = len(CASES) + len([c for c in CASES if c[0] == 'yaml']) + len(DIRECTIVE_CASES) + len(ROOT_CASES)
+    import contextlib
+    import io
+
+    def run_eval(items, **kw):
+        o = dict(allow_unverified=False, allow_root_doc=False, ticket_re=DEFAULT_TICKET_RE,
+                 doc_globs=[], index_heading=None)
+        o.update(kw)
+        with contextlib.redirect_stdout(io.StringIO()):
+            return evaluate(d, items, header="selftest", **o)
+
+    extra = [
+        ("glob matches knowledge/a.md", bool(glob_to_re("knowledge/**/*.md").match("knowledge/a.md")), True),
+        ("glob matches nested", bool(glob_to_re("knowledge/**/*.md").match("knowledge/x/y.md")), True),
+        ("glob rejects other dir", bool(glob_to_re("knowledge/**/*.md").match("src/knowledge.md")), False),
+        ("doc-glob lets knowledge/*.md change",
+         run_eval([("knowledge/db.md", "a", "b")], doc_globs=["knowledge/**/*.md"]) == 0, True),
+        ("without doc-glob an .md is unverified",
+         run_eval([("knowledge/db.md", "a", "b")]) == 0, False),
+        ("custom index heading accepted",
+         run_eval([("CLAUDE.md", "# P\n\n## Index\n", "# P\n\n## Index\n- **a** - x ([a](https://e.com))\n")],
+                  index_heading=r"^##\s+Index\b") == 0, True),
+        ("custom index heading: prose still protected",
+         run_eval([("CLAUDE.md", "# P\n\nA\n\n## Index\n", "# P\n\nB\n\n## Index\n")],
+                  index_heading=r"^##\s+Index\b") == 0, False),
+    ]
+    for name, got, ok in extra:
+        good = got is ok
+        bad += 0 if good else 1
+        print("%s config %-40s expect %-5s got %s" % ("ok  " if good else "FAIL", name, ok, got))
+    total = (len(CASES) + len([c for c in CASES if c[0] == 'yaml']) + len(DIRECTIVE_CASES)
+             + len(ROOT_CASES) + len(extra))
     try:
         import yaml  # noqa: F401
         print("note: PyYAML present, YAML compared by parsed data")
@@ -842,11 +893,28 @@ def cmd_selftest():
     return 1 if bad else 0
 
 
-def _opts(rest):
-    tre = DEFAULT_TICKET_RE
-    if "--ticket-re" in rest:
-        tre = rest[rest.index("--ticket-re") + 1]
-    return ("--allow-unverified" in rest, "--allow-root-doc" in rest, tre)
+def _parse(args):
+    """Split args into positionals and options; returns (positionals, opts tuple for evaluate)."""
+    pos, tre, heading, globs, flags, k = [], DEFAULT_TICKET_RE, None, [], set(), 0
+    while k < len(args):
+        a = args[k]
+        if a in ("--ticket-re", "--index-heading", "--doc-glob"):
+            if k + 1 >= len(args):
+                sys.exit("%s needs a value" % a)
+            v = args[k + 1]; k += 2
+            if a == "--ticket-re":
+                tre = v
+            elif a == "--index-heading":
+                heading = v
+            else:
+                globs.append(v)
+            continue
+        if a.startswith("--"):
+            flags.add(a)
+        else:
+            pos.append(a)
+        k += 1
+    return pos, ("--allow-unverified" in flags, "--allow-root-doc" in flags, tre, globs, heading)
 
 
 def main():
@@ -858,16 +926,11 @@ def main():
     if a[0] == "snapshot" and len(a) >= 3:
         cmd_snapshot(a[1], a[2], a[3:]); return 0
     if a[0] == "check" and len(a) >= 3:
-        return cmd_check(a[1], a[2], _opts(a[3:]))
+        pos, opts = _parse(a[1:])
+        return cmd_check(pos[0], pos[1], opts)
     if a[0] == "check-range" and len(a) >= 3:
-        pos = [x for x in a[2:] if not x.startswith("--")]
-        flags = [x for x in a[2:] if x.startswith("--")]
-        # --ticket-re takes a value; keep it out of the positional list
-        if "--ticket-re" in a[2:]:
-            v = a[2:][a[2:].index("--ticket-re") + 1]
-            pos = [x for x in pos if x != v]
-        head = pos[1] if len(pos) > 1 else "HEAD"
-        return cmd_range(a[1], pos[0], head, _opts(a[2:]))
+        pos, opts = _parse(a[1:])
+        return cmd_range(pos[0], pos[1], pos[2] if len(pos) > 2 else "HEAD", opts)
     print(__doc__, file=sys.stderr)
     return 2
 

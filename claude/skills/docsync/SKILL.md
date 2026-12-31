@@ -1,6 +1,6 @@
 ---
 name: docsync
-description: Keep documentation in the right home in any repo (Java, Node.js, TypeScript, Go, Python, Ruby). Root CLAUDE.md stays a bare topic index; module docs sit next to the code; non-code topics go to a knowledge base; function detail becomes compact comments. Edits comments and docs only, proven by a guard. Use when the user types /docsync, or asks to document, update docs or comments, or slim a CLAUDE.md.
+description: Keep documentation in the right home in any repo (Java, Node.js, TypeScript, Go, Python, Ruby). Adapts to the project's own documentation rules and layout first; without them, root CLAUDE.md stays a bare topic index, module docs sit next to the code, non-code topics go to a knowledge base, function detail becomes compact comments. Edits comments and docs only, proven by a guard. Use when the user types /docsync, or asks to document, update docs or comments, or slim a CLAUDE.md.
 ---
 
 # docsync
@@ -9,7 +9,20 @@ After code is touched, put each piece of knowledge in the one place where it bel
 it, and prove that no code changed. Chat in Ukrainian; every file this skill writes (docs,
 comments) is English.
 
-## Where knowledge lives
+## Order of authority
+
+1. **The user's explicit instruction in this invocation** ("keep the list in the root", `--kb <place>`).
+2. **The project's own rules and existing layout** (Step 0 finds them): where knowledge lives,
+   whether module docs sit next to code, what the root doc looks like, comment language, naming.
+   A project rule beats every default below, including this skill's own template. The user cares
+   about the project's rule more than about the skill's layout.
+3. **The defaults below**, used only where the project says nothing.
+
+A conflict between a default and a project rule is never a reason to do nothing and never a
+reason to ask first: follow the project rule, do the work, and say in one line which rule you
+followed. Stop and ask only when no action complies with the project's rules at all.
+
+## Where knowledge lives (defaults)
 
 | Home | Holds | How agents find it |
 |---|---|---|
@@ -28,11 +41,10 @@ comments) is English.
 - The root links only top-level areas and cross-cutting topics. A deeper module is linked from
   its parent's doc (`Key Files` / `Related Modules`), so the root stays short.
 
-**This model is the default for every run, in every project.** Do not ask which layout to use,
-and do not fall back to another one. Deviate only when the user's invocation says so
-explicitly (for example "keep the technologies list in the root", or `--kb <other place>`),
-and then only for that run. A bare `/docsync` always means: root = index, module docs next to
-the code, non-code topics in the knowledge base, function detail in comments.
+**Where the project says nothing, the model above is the default.** Do not ask which layout to
+use. A bare `/docsync` in a project with no documentation rules of its own means: root = index,
+module docs next to the code, non-code topics in the knowledge base, function detail in
+comments. A project rule or an explicit instruction overrides it, for that project or that run.
 
 Usage: `/docsync [--dry-run] [--base <ref>] [--kb <dir|url>] [paths...]` and
 `/docsync root [--kb <dir|url>]` (slim an existing root doc, see Root mode).
@@ -65,26 +77,62 @@ References (read when needed, not up front): `references/comment-conventions.md`
 7. **Idempotent.** Re-running on the same change adds no new comment, no duplicate index
    entry, no churn.
 8. **Do not commit or push.** The caller owns that.
+9. **One fact, one home.** Before writing a rule or explanation anywhere, search the project's
+   docs (the knowledge location, module docs, root) for the same fact. If it already lives
+   somewhere, link to it or extend it there; never restate it in a second place. Creating a
+   doc that would duplicate an existing one is a failure, not a default.
+10. **Never stall on a conflict.** If a rule or the project layout blocks the default action,
+    take the nearest compliant action instead (see Order of authority) and report the
+    deviation. An empty result with no explanation is not allowed.
 
 ## Steps
 
+0. **Discover the project's rules and layout first.** Read, for context and as rules: the root
+   `CLAUDE.md` / `AGENTS.md`, `.claude/rules/`, `CONTRIBUTING.md`, the README's docs section,
+   and any workspace-level doc above the repo (a repo may sit inside a workspace whose root holds
+   the shared knowledge). Then look at what exists: a `knowledge/`, `docs/`, `doc/`, `wiki/`,
+   `adr/`, `decisions/` directory (in the repo or in a parent workspace), where module docs
+   already sit (a `CLAUDE.md` below the root means per-directory docs; none means docs are
+   central), how files are named and linked, the root doc's structure, the comment language and
+   style. Write down, in a few lines for your own use and for the report:
+   - **knowledge location** (a path, possibly in another repository);
+   - **module doc placement** (next to the code, or central, one file per module);
+   - **root doc shape** (the heading of its index section, if it has one);
+   - **explicit prohibitions and requirements** ("no CLAUDE.md in subdirectories", "knowledge
+     lives in `knowledge/*.md` of the workspace repo", "comments in English").
+   Then **adapt**:
+   - A knowledge location the project already uses replaces `docs/`. Do not create a parallel
+     `docs/` next to an existing `knowledge/`.
+   - If docs are central, write module knowledge there and create no `CLAUDE.md` in code
+     directories. If the project's docs live in another repository, edit them there and run
+     the guard in that repository too, with `--doc-glob` for its docs path.
+   - A root doc with its own structure keeps it: add index entries in its existing index-like
+     section (pass `--index-heading` to the guard), and do not impose `## Topics`.
+   - No project rule on a point: use the defaults.
+   Search that knowledge location for the topic before writing (rule 9). If you cannot tell
+   which of several candidate locations is the project's, take the one the root doc references;
+   if still unclear, use the nearest existing one and say so.
 1. **Scope.** List changed files (`git status --porcelain`, or `git diff --name-only <ref>...HEAD`).
    Skip generated code, vendored dirs, lockfiles, minified or build output, snapshots, tests
    (comment test code only when asked).
 2. **Snapshot first.** Before any edit:
    `python3 -I ~/dotfiles/claude/skills/docsync/scripts/docsync-guard.py snapshot <repo> <scratch>/docsync-snap`
-   (the snapshot dir must not exist yet). Later edits are judged against it, so the user's own
+   (the snapshot dir must not exist yet; one snapshot per repository you will edit). Later edits are judged against it, so the user's own
    uncommitted code changes do not count against you.
 3. **Read** every changed file and the code around it. Note which functions were touched.
    **Check the root doc against the model**: is it over 60 lines, or does it hold prose other
    than a short critical block and the `## Topics` index (technology lists, branching strategy,
    module details)? If yes, do not rewrite it silently: run the Root mode plan (show the
    per-section table, wait for an explicit yes), and continue the module-level work either way.
-   A root doc that already conforms needs no mention.
-4. **Pick the module doc directory**: the most specific directory containing all changed files;
-   sibling directories go to their common parent; unrelated areas get one doc each. An existing
-   doc: read it in full first, then update in place. Use `CLAUDE.md`; if the directory has an
-   `AGENTS.md` and no `CLAUDE.md`, use that.
+   A root doc that already conforms needs no mention. Skip this proposal when the project's own
+   rules prescribe the root doc's current shape (Step 0): then it is the project's layout, not a
+   violation.
+4. **Pick the module doc.** Per the project's placement from Step 0. With per-directory docs:
+   the most specific directory containing all changed files; sibling directories go to their
+   common parent; unrelated areas get one doc each; an existing doc is read in full first and
+   updated in place; use `CLAUDE.md`, or `AGENTS.md` if that is what the directory has. With
+   central docs: the existing knowledge file for that module, or a new file named like its
+   neighbours.
 5. **Comment functions** (read `references/comment-conventions.md` for the language). Consider
    (a) every function in the changed files and (b) every function whose detail you relocate in
    step 6. Apply rule 6. Check the project's lint config before adding tags (ESLint `jsdoc` or
@@ -101,11 +149,14 @@ References (read when needed, not up front): `references/comment-conventions.md`
    - function or topic home not found: leave the block.
    Then delete the Change Log and ticket references, fold in what this change adds, set
    `Last Updated`, and use relative paths only.
-7. **Link it.** Every new or moved doc gets exactly one inbound link from the nearest ancestor:
-   the parent module doc's `Key Files`/`Related Modules`, or, for a top-level area or a
-   cross-cutting topic, a new entry in the root `## Topics` index
+7. **Link it.** Every new or moved doc gets exactly one inbound link, in the project's own link
+   style: from the nearest ancestor doc (`Key Files` / `Related Modules`), or, for a top-level
+   area or a cross-cutting topic, as a new entry in the root's index section
    (`- **keyword** - one-line meaning ([path](path))`). Never add prose to the root.
 8. **Guard.** `python3 -I .../docsync-guard.py check <repo> <scratch>/docsync-snap`
+   plus the project-specific options: `--doc-glob '<knowledge path glob>'` for each docs path
+   outside the usual `CLAUDE.md`/`AGENTS.md`, and `--index-heading '<regex>'` when the root
+   index has another heading. Run it once per repository you edited.
    - `GUARD PASSED`: continue.
    - `FAIL ... CODE CHANGED`: revert that file's code (keep only the comment) and re-run.
      Never explain the failure away.
@@ -122,6 +173,9 @@ References (read when needed, not up front): `references/comment-conventions.md`
    - Did you read the entire target doc and place every block? List each as
      `doc block -> new home (file:function, module doc, or knowledge-base file)`, and any block
      left because its home was not found.
+   - Which project rules and layout did you find and follow (knowledge location, doc placement,
+     root shape), and where did that differ from the skill's defaults? One line each.
+   - Did any new text duplicate a fact already documented elsewhere? (it must not)
    - Is the Change Log gone and are ticket numbers gone from everything touched?
    - Which index entries did you add or change in the root doc, and does every link resolve?
    - Doc sizes `before -> after` (module doc and root) and the guard result. If the guard was
