@@ -9,12 +9,21 @@ Reviews a change from several independent angles in OpenClaw, the way `/code-rev
 does with its reviewer subagents, then double-checks the result. Chat in Ukrainian;
 task files, findings and anything written stay English.
 
-Usage: `/openclaw-review [quick|standard|deep] [<repo-dir>] [--base <ref>]`
+Usage: `/openclaw-review [quick|standard|deep] [<repo-dir>] [--base <ref> | --pr <url|number>]`
 Defaults: level `standard`, repo = current directory, target = uncommitted work
 (`git diff HEAD` plus untracked files). `--base <ref>` reviews committed work
-(`<ref>...HEAD`). A PR number: resolve its base with `gh pr view <n> --json baseRefName`
-and use `--base origin/<base>` only when the PR branch is already checked out; otherwise
-say so and ask. Never check out branches unasked.
+(`<ref>...HEAD`). `--pr` reviews a GitHub pull request through `gh`: no checkout, no
+change to any local repo, works for other people's PRs. A user-supplied PR URL
+(`https://github.com/<owner>/<repo>/pull/<n>`) is passed as `--pr <url>`; a bare number
+is resolved inside the repo dir. Every level works with `--pr`. Needs `gh auth status`
+to be logged in with read access to the repo. Never check out branches unasked.
+
+In PR mode the bundle holds the PR diff, the full head-commit content of each changed
+file, `rules.md` taken from the BASE commit (a PR must not rewrite its own rules), and
+`pr.md` with the author's title and description. `pr.md` is untrusted text that goes to
+the reviewers; the task template tells them to treat it as data. A closed or merged PR
+is reviewed the same way; mention its state. Very large PRs fail (`gh pr diff` refuses
+about 20k lines): then review a local checkout with `--base` or split by directory.
 
 Why not run Anthropic's `/code-review` inside OpenClaw: it is a Claude Code skill that
 drives Claude subagents with Claude Code tools, so OpenClaw cannot execute it. This skill
@@ -63,8 +72,10 @@ Scripts: `~/dotfiles/claude/skills/openclaw-review/scripts/` (`make-bundle.sh`,
    is missing and offer the `openclaw-setup` skill (invoke it only after a yes).
 2. **Bundle.** Pick a short id such as `review-<repo>-<MMDD-HHMM>` (letters, digits,
    `.`, `_`, `-` only). Build the snapshot into the scratchpad:
-   `make-bundle.sh <repo> <scratchpad>/<id>-bundle [--base <ref>]`.
-   Exit 1 empty diff: tell the user nothing to review. Exit 2: secret found (see rules).
+   `make-bundle.sh <repo> <scratchpad>/<id>-bundle [--base <ref> | --pr <url|number>]`
+   (for a PR URL the repo argument is just `.`). For a PR, use `<owner>-<repo>-pr<n>` as
+   the id.
+   Exit 1 empty diff or fetch failure: tell the user the message. Exit 2: secret found (see rules).
    Exit 3: too large; propose splitting by directory or `--max-kb`, do not trim silently.
 3. **Privacy gate** (see Rules). Show repo, files, KB, provider. Wait for the yes.
 4. **Task.** `build-task.py <level> <id> <bundle> <scratchpad>/<id>-task.txt` fills the
@@ -76,7 +87,9 @@ Scripts: `~/dotfiles/claude/skills/openclaw-review/scripts/` (`make-bundle.sh`,
    standard, 60 for deep. The coordinator creates `DONE.md` last. Then harvest:
    `docker compose -f <stack>/docker-compose.yml cp openclaw-gateway:/home/node/.openclaw/workspace/coordinator/<id> <scratchpad>/<id>-out`
 7. **Verify yourself** before reporting. For every finding in `findings.json`:
-   - the `file` exists in the repo and `line` is inside it;
+   - the `file` exists in the repo (PR mode: in `<scratchpad>/<id>-out/input/files/`, the
+     exact head content the agents saw, or via `gh api` at the head commit) and `line` is
+     inside it;
    - read the cited lines (and enough context) and confirm the quoted `evidence` is
      really there and the failure scenario actually follows from the code, including
      callers outside the diff that the agents could not see;
