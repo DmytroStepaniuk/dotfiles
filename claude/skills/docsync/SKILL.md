@@ -28,6 +28,12 @@ comments) is English.
 - The root links only top-level areas and cross-cutting topics. A deeper module is linked from
   its parent's doc (`Key Files` / `Related Modules`), so the root stays short.
 
+**This model is the default for every run, in every project.** Do not ask which layout to use,
+and do not fall back to another one. Deviate only when the user's invocation says so
+explicitly (for example "keep the technologies list in the root", or `--kb <other place>`),
+and then only for that run. A bare `/docsync` always means: root = index, module docs next to
+the code, non-code topics in the knowledge base, function detail in comments.
+
 Usage: `/docsync [--dry-run] [--base <ref>] [--kb <dir|url>] [paths...]` and
 `/docsync root [--kb <dir|url>]` (slim an existing root doc, see Root mode).
 - no paths: the files changed in the working tree (`git status`), or `<ref>...HEAD` with `--base`;
@@ -70,6 +76,11 @@ References (read when needed, not up front): `references/comment-conventions.md`
    (the snapshot dir must not exist yet). Later edits are judged against it, so the user's own
    uncommitted code changes do not count against you.
 3. **Read** every changed file and the code around it. Note which functions were touched.
+   **Check the root doc against the model**: is it over 60 lines, or does it hold prose other
+   than a short critical block and the `## Topics` index (technology lists, branching strategy,
+   module details)? If yes, do not rewrite it silently: run the Root mode plan (show the
+   per-section table, wait for an explicit yes), and continue the module-level work either way.
+   A root doc that already conforms needs no mention.
 4. **Pick the module doc directory**: the most specific directory containing all changed files;
    sibling directories go to their common parent; unrelated areas get one doc each. An existing
    doc: read it in full first, then update in place. Use `CLAUDE.md`; if the directory has an
@@ -84,8 +95,8 @@ References (read when needed, not up front): `references/comment-conventions.md`
    - about one function: distill to a compact comment on that function, delete the block;
    - module-wide and code-bound: stays in this module doc (lean template);
    - not tied to this code (a technology choice, branching strategy, release process, glossary):
-     move to the knowledge base as one file per topic (`<kb>/<topic>.md`), delete the block here,
-     leave a link;
+     move to the knowledge base as one file per topic (`<kb>/<topic>.md`, default `docs/`),
+     delete the block here, leave a link; never leave such a topic in a module doc or the root;
    - belongs to a different module: move it to that module's doc and link;
    - function or topic home not found: leave the block.
    Then delete the Change Log and ticket references, fold in what this change adds, set
