@@ -1,0 +1,154 @@
+# OpenClaw gateway + Ollama, all state in named volumes.
+#
+# Persistent state:
+#   ollama_models     -> /root/.ollama               downloaded model weights
+#   openclaw_state    -> /home/node/.openclaw        openclaw.json, SQLite DBs, sessions, workspace
+#   openclaw_secrets  -> /home/node/.config/openclaw auth-profile secret key
+#   openclaw_home     -> /home/node                  Claude Code install + login (claude-cli backend)
+#
+# `docker compose down` keeps volumes. `docker compose down -v` DELETES them.
+
+x-openclaw-common: &openclaw-common
+  image: ${OPENCLAW_IMAGE:-ghcr.io/openclaw/openclaw:latest}
+  environment: &openclaw-env
+    HOME: /home/node
+    OPENCLAW_HOME: /home/node
+    OPENCLAW_STATE_DIR: /home/node/.openclaw
+    OPENCLAW_CONFIG_PATH: /home/node/.openclaw/openclaw.json
+    OPENCLAW_CONFIG_DIR: /home/node/.openclaw
+    OPENCLAW_WORKSPACE_DIR: /home/node/.openclaw/workspace
+    OPENCLAW_GATEWAY_PORT: "18789"
+    OPENCLAW_GATEWAY_TOKEN: ${OPENCLAW_GATEWAY_TOKEN:?run ./setup.sh first}
+    # Any value works for a local/LAN Ollama host; this is the documented marker.
+    OLLAMA_API_KEY: ollama-local
+    TZ: ${OPENCLAW_TZ:-UTC}
+  volumes:
+    # Home volume: persists Claude Code (~/.local, ~/.claude) and its login.
+    # Nested mounts below still take precedence for their own paths.
+    - openclaw_home:/home/node
+    - openclaw_state:/home/node/.openclaw
+    - openclaw_secrets:/home/node/.config/openclaw
+  cap_drop:
+    - NET_RAW
+    - NET_ADMIN
+  security_opt:
+    - no-new-privileges:true
+
+services:
+  ollama:
+    image: ollama/ollama:${OLLAMA_TAG:-latest}
+    restart: unless-stopped
+    volumes:
+      - ollama_models:/root/.ollama
+    environment:
+      # Keep the model in RAM between requests (agent turns are bursty).
+      OLLAMA_KEEP_ALIVE: ${OLLAMA_KEEP_ALIVE:-30m}
+    healthcheck:
+      test: ["CMD", "ollama", "list"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 5s
+    # NVIDIA GPU (Linux hosts only; no GPU passthrough on Docker Desktop for macOS):
+    # deploy:
+    #   resources:
+    #     reservations:
+    #       devices:
+    #         - driver: nvidia
+    #           count: all
+    #           capabilities: [gpu]
+
+  # One-shot: pull the model into the ollama_models volume. No-op when present.
+  ollama-pull:
+    image: ollama/ollama:${OLLAMA_TAG:-latest}
+    depends_on:
+      ollama:
+        condition: service_healthy
+    environment:
+      OLLAMA_HOST: http://ollama:11434
+    entrypoint: ["/bin/sh", "-c"]
+    command: ["ollama pull \"$$OLLAMA_MODEL\""]
+    # Pass the model through the shell variable so it is not re-parsed by compose.
+    env_file:
+      - path: .env
+        required: false
+    restart: "no"
+
+  # One-shot: non-interactive onboarding. Skipped when openclaw.json already
+  # exists, so user edits and Control UI changes survive restarts.
+  openclaw-init:
+    <<: *openclaw-common
+    depends_on:
+      ollama-pull:
+        condition: service_completed_successfully
+    env_file:
+      - path: .env
+        required: false
+    environment:
+      <<: *openclaw-env
+      OLLAMA_BASE_URL: ${OLLAMA_BASE_URL:-http://ollama:11434}
+    entrypoint: ["/bin/sh", "-c"]
+    command:
+      - |
+        set -eu
+        if [ -f "$$OPENCLAW_CONFIG_PATH" ]; then
+          echo "openclaw.json exists, skipping onboarding"
+          exit 0
+        fi
+        mkdir -p "$$OPENCLAW_WORKSPACE_DIR"
+        node dist/index.js onboard --non-interactive --accept-risk --skip-health \
+          --mode local \
+          --auth-choice ollama \
+          --custom-base-url "$$OLLAMA_BASE_URL" \
+          --custom-model-id "$$OLLAMA_MODEL" \
+          --gateway-auth token \
+          --gateway-token-ref-env OPENCLAW_GATEWAY_TOKEN \
+          --skip-channels \
+          --no-install-daemon
+        node dist/index.js config set --batch-json \
+          '[{"path":"gateway.mode","value":"local"},{"path":"gateway.bind","value":"lan"}]'
+    restart: "no"
+
+  openclaw-gateway:
+    <<: *openclaw-common
+    depends_on:
+      openclaw-init:
+        condition: service_completed_successfully
+      ollama:
+        condition: service_healthy
+    init: true
+    restart: unless-stopped
+    ports:
+      # Loopback only. Change to "18789:18789" deliberately if you want LAN access.
+      - "127.0.0.1:${OPENCLAW_GATEWAY_PORT:-18789}:18789"
+    environment:
+      <<: *openclaw-env
+      OPENCLAW_CONTAINER_PUBLISHED_GATEWAY_PORT: ${OPENCLAW_GATEWAY_PORT:-18789}
+    command: ["node", "dist/index.js", "gateway", "--bind", "lan", "--port", "18789"]
+    healthcheck:
+      test: ["CMD", "node", "dist/docker-healthcheck.js"]
+      interval: 30s
+      timeout: 5s
+      retries: 5
+      start_period: 30s
+
+  # Usage: docker compose run --rm openclaw-cli <args>   (profile keeps it out of `up`)
+  openclaw-cli:
+    <<: *openclaw-common
+    profiles: ["cli"]
+    network_mode: "service:openclaw-gateway"
+    pid: "service:openclaw-gateway"
+    depends_on:
+      - openclaw-gateway
+    stdin_open: true
+    tty: true
+    entrypoint: ["node", "dist/index.js"]
+    environment:
+      <<: *openclaw-env
+      BROWSER: echo
+
+volumes:
+  ollama_models:
+  openclaw_home:
+  openclaw_state:
+  openclaw_secrets:

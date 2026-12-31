@@ -1,0 +1,27 @@
+# Use Ollama running on the HOST instead of the ollama container.
+# Needed on macOS: Docker Desktop has no GPU passthrough, so the container
+# runs CPU-only and is far too slow for OpenClaw's ~10k-token system prompt.
+#
+#   brew install ollama && ollama serve        # or the Ollama desktop app
+#   ollama pull gemma4:e4b
+#   docker compose -f docker-compose.yml -f docker-compose.host-ollama.yml up -d
+#
+# Set COMPOSE_FILE=docker-compose.yml:docker-compose.host-ollama.yml in .env
+# to make this the default for every `docker compose` command.
+services:
+  ollama:
+    profiles: ["disabled"]
+  ollama-pull:
+    profiles: ["disabled"]
+  openclaw-init:
+    depends_on: !reset []
+    environment:
+      OLLAMA_BASE_URL: http://host.docker.internal:11434
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+  openclaw-gateway:
+    depends_on: !override
+      openclaw-init:
+        condition: service_completed_successfully
+    extra_hosts:
+      - "host.docker.internal:host-gateway"

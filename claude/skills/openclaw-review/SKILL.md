@@ -1,0 +1,107 @@
+---
+name: openclaw-review
+description: Multi-angle code review of a git change by the OpenClaw team (independent lens reviewers, then a separate verification pass), with every finding re-checked against the real code before reporting. Use when the user types /openclaw-review, or asks for a second-opinion or cross-model review done in OpenClaw. Not a replacement for /code-review.
+---
+
+# openclaw-review
+
+Reviews a change from several independent angles in OpenClaw, the way `/code-review`
+does with its reviewer subagents, then double-checks the result. Chat in Ukrainian;
+task files, findings and anything written stay English.
+
+Usage: `/openclaw-review [quick|standard|deep] [<repo-dir>] [--base <ref>]`
+Defaults: level `standard`, repo = current directory, target = uncommitted work
+(`git diff HEAD` plus untracked files). `--base <ref>` reviews committed work
+(`<ref>...HEAD`). A PR number: resolve its base with `gh pr view <n> --json baseRefName`
+and use `--base origin/<base>` only when the PR branch is already checked out; otherwise
+say so and ask. Never check out branches unasked.
+
+Why not run Anthropic's `/code-review` inside OpenClaw: it is a Claude Code skill that
+drives Claude subagents with Claude Code tools, so OpenClaw cannot execute it. This skill
+ports its method instead: independent lens reviewers, a verification pass that tries to
+disprove each finding, severity classes (`important`, `pre_existing`, `nit`), and few
+concrete findings over many weak ones. The models differ (Grok instead of Claude), which
+is the value: a different model family gives a cross-check. When the user wants both, they
+type `/code-review` themselves; compare the two lists afterwards and mark findings both
+found as high confidence.
+
+Scripts: `~/dotfiles/claude/skills/openclaw-review/scripts/` (`make-bundle.sh`,
+`build-task.py`) and `~/dotfiles/claude/skills/openclaw-task/scripts/` (`preflight.sh`,
+`push.sh`, `dispatch.sh`, `wait.sh`, `cleanup.sh`).
+
+## Levels
+
+| level | lenses (each its own reviewer run) | typical time |
+|---|---|---|
+| `quick` | correctness, security | 5-10 min |
+| `standard` | correctness, concurrency, security, contracts, tests, rules | 15-30 min |
+| `deep` | all of standard + correctness (second independent pass), performance, maintainability | 30-60 min |
+
+`rules` runs only when the repo root has `CLAUDE.md`, `AGENTS.md` or `CONTRIBUTING.md`.
+
+## Rules
+
+- **Privacy gate, every time.** The code goes to xAI (Grok) and may be cached there.
+  Before pushing anything, tell the user in full sentences: which repo, how many files
+  and KB, that it leaves the machine for xAI, and ask for an explicit yes. If the repo
+  belongs to an employer or client (work account, company remote, a `CLAUDE.md` that
+  says so), say plainly that company policy may forbid sending its code to a third
+  party, and default to not proceeding. A yes for one repo does not carry over to
+  another or to a later review.
+- Never put secrets in the bundle. `make-bundle.sh` skips secret-named files and aborts
+  on credential-like content (prints `file:line`, never the value). If it aborts, tell
+  the user which file and line, and do not work around it.
+- The agents only see the snapshot. They cannot run the project, tests or tools. Findings
+  that depend on unseen code are `PLAUSIBLE`, not `CONFIRMED`.
+- Never report an OpenClaw finding without checking it yourself (step 7). The reviewers
+  and verifiers are the same model family and do invent line numbers and quotes.
+- Do not edit the user's repo. This skill reviews only; fixes happen on request.
+
+## Steps
+
+1. **Preflight.** `openclaw-task/scripts/preflight.sh`. `NOT_READY` or no stack: say what
+   is missing and offer the `openclaw-setup` skill (invoke it only after a yes).
+2. **Bundle.** Pick a short id such as `review-<repo>-<MMDD-HHMM>` (letters, digits,
+   `.`, `_`, `-` only). Build the snapshot into the scratchpad:
+   `make-bundle.sh <repo> <scratchpad>/<id>-bundle [--base <ref>]`.
+   Exit 1 empty diff: tell the user nothing to review. Exit 2: secret found (see rules).
+   Exit 3: too large; propose splitting by directory or `--max-kb`, do not trim silently.
+3. **Privacy gate** (see Rules). Show repo, files, KB, provider. Wait for the yes.
+4. **Task.** `build-task.py <level> <id> <bundle> <scratchpad>/<id>-task.txt` fills the
+   template with the lens briefs.
+5. **Push and dispatch.** `push.sh <bundle> <id>` (puts the bundle at
+   `workspace/coordinator/<id>/input/`), then `dispatch.sh <task-file>`. Tell the user
+   it started, the level and the expected time.
+6. **Wait** (background): `wait.sh <run-id> <id>/DONE.md [timeout-min]` with 30 for
+   standard, 60 for deep. The coordinator creates `DONE.md` last. Then harvest:
+   `docker compose -f <stack>/docker-compose.yml cp openclaw-gateway:/home/node/.openclaw/workspace/coordinator/<id> <scratchpad>/<id>-out`
+7. **Verify yourself** before reporting. For every finding in `findings.json`:
+   - the `file` exists in the repo and `line` is inside it;
+   - read the cited lines (and enough context) and confirm the quoted `evidence` is
+     really there and the failure scenario actually follows from the code, including
+     callers outside the diff that the agents could not see;
+   - classify: **kept** (reproduces by reading), **downgraded** (real but weaker, or
+     only plausible), **dropped** (hallucinated line, wrong quote, behavior prevented
+     elsewhere, or already handled). Keep a one-line reason for each dropped one.
+   Count: candidates, after agent verification, after your check, per lens.
+8. **Report** in Ukrainian, most severe first. Per finding: `file:line`, severity,
+   one-sentence defect, the concrete failure scenario, the suggested fix. Then the
+   numbers (raised, agent-confirmed, kept after your check, dropped with reasons) and
+   what was NOT covered (no execution, snapshot only, single model family). If the
+   session has the `ReportFindings` tool and the user wants the host UI, use it with
+   the kept findings.
+9. **Clean up.** Everything is already copied to the scratchpad. Offer
+   `cleanup.sh --task-dir <id>` (report first, then `--apply` after a yes). The
+   scratchpad copy of the bundle contains the reviewed code: delete it too unless the
+   user wants to keep the report.
+
+## Notes
+
+- Lens independence matters: each lens must run as its own reviewer with fresh context;
+  the verification step must use a different run than the one that raised the finding.
+  The template instructs the coordinator to do this, but check `report.md` for the
+  per-lens counts. If every lens reports identical findings, delegation probably
+  collapsed into one run; say so.
+- The coordinator can shift work onto Grok even if a reviewer is configured elsewhere.
+  Treat all findings as coming from one model family.
+- Reviews of huge diffs degrade. Prefer several `quick`/`standard` runs by directory.
