@@ -35,7 +35,7 @@ type `/code-review` themselves; compare the two lists afterwards and mark findin
 found as high confidence.
 
 Scripts: `~/dotfiles/claude/skills/openclaw-review/scripts/` (`make-bundle.sh`,
-`build-task.py`) and `~/dotfiles/claude/skills/openclaw-task/scripts/` (`preflight.sh`,
+`build-task.py`, `post-review.py`) and `~/dotfiles/claude/skills/openclaw-task/scripts/` (`preflight.sh`,
 `push.sh`, `dispatch.sh`, `wait.sh`, `cleanup.sh`).
 
 ## Levels
@@ -64,7 +64,9 @@ Scripts: `~/dotfiles/claude/skills/openclaw-review/scripts/` (`make-bundle.sh`,
   that depend on unseen code are `PLAUSIBLE`, not `CONFIRMED`.
 - Never report an OpenClaw finding without checking it yourself (step 7). The reviewers
   and verifiers are the same model family and do invent line numbers and quotes.
-- Do not edit the user's repo. This skill reviews only; fixes happen on request.
+- Do not edit the user's repo. This skill reviews only; fixes happen on request. The only
+  outward write is step 9 (a GitHub review), and only after the user's explicit yes for
+  that PR and that mode.
 
 ## Steps
 
@@ -103,7 +105,29 @@ Scripts: `~/dotfiles/claude/skills/openclaw-review/scripts/` (`make-bundle.sh`,
    what was NOT covered (no execution, snapshot only, single model family). If the
    session has the `ReportFindings` tool and the user wants the host UI, use it with
    the kept findings.
-9. **Clean up.** Everything is already copied to the scratchpad. Offer
+9. **Publish to GitHub (PR mode only, only when the user asks).** Never post unasked.
+   - Write the findings you kept after step 7 to `<scratchpad>/<id>-kept.json` (same
+     schema as `findings.json`; add `host_note` for anything you downgraded or
+     qualified) and a `stats.json` with `level`, `lenses`, `candidates`,
+     `agent_confirmed`, `kept`, `dropped` (`[{"what","why"}]`) and `not_covered`.
+   - Dry run first (default, sends nothing):
+     `post-review.py --bundle <bundle> --findings <kept.json> --stats <stats.json> --out <dir>`
+     Show the user the rendered `review-body.md` and the inline comments.
+   - Then ask in full sentences, naming the PR and the mode, and wait for a yes:
+     "Post this as a pending review on <repo>#<n>? Only you will see it until you press
+     Submit in GitHub." Use `--post pending` (recommended). `--post submit` publishes at
+     once as a COMMENT review and needs its own explicit yes.
+   - It posts under the user's GitHub identity, and the text says it is AI-generated
+     advisory output. For a repo that belongs to an employer or client, remind the user
+     of that before asking, and that the code already went to xAI.
+   - It never approves and never requests changes. Inline comments are anchored from
+     the diff (not from the agents' claims); non-anchorable findings go in the body;
+     `@mentions` in model text are neutralised; a `suggestion` block appears only when
+     the replaced range sits in one hunk. Re-runs skip findings already posted (by
+     `ref`) and fail closed if existing comments cannot be read. If the PR head moved
+     since the snapshot it refuses unless `--allow-stale`.
+   - Local (non-PR) reviews have no GitHub target: report in chat only.
+10. **Clean up.** Everything is already copied to the scratchpad. Offer
    `cleanup.sh --task-dir <id>` (report first, then `--apply` after a yes). The
    scratchpad copy of the bundle contains the reviewed code: delete it too unless the
    user wants to keep the report.

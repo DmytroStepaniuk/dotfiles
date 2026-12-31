@@ -25,7 +25,15 @@ FINDING SCHEMA (JSON object)
   "summary": "one sentence statement of the defect",
   "failure_scenario": "concrete input or state, then the wrong behavior",
   "evidence": "exact quoted line(s) from input/files",
-  "lenses": ["lens ids"], "verdict": "CONFIRMED" | "PLAUSIBLE", "fix": "one sentence, optional" }
+  "lenses": ["lens ids"], "verdict": "CONFIRMED" | "PLAUSIBLE", "fix": "one sentence, optional",
+  "start_line": <optional, first line of the range the suggestion replaces; omit for a single line>,
+  "suggestion": "<optional> the COMPLETE replacement text for lines start_line..line (or just line) of the NEW file" }
+
+SUGGESTION RULES (omit `suggestion` unless all hold)
+- The fix is a contiguous replacement of lines that appear in `input/diff.patch` as added or context lines on the new side, within ONE hunk.
+- `suggestion` contains every line of that range, with exact indentation, joined by \n, no trailing newline. Copy untouched lines verbatim from `input/files/<path>`; never retype from the diff.
+- Every name, type, method and signature used in it must exist in the input. A one-click suggestion that breaks the build is worse than a sentence.
+- `""` deletes the range.
 
 SEVERITY
 - important: a bug or violation introduced or made worse by THIS change.
